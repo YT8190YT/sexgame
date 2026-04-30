@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>暧昧回合对战</title>
+  <style>
+    :root{
+      --bg:#1f2228;--panel:#2b2f36;--panel2:#353b45;--text:#e7e3dc;--muted:#b8b0a4;
+      --hp:#7da38f;--mood:#9c7d9d;--warn:#d67a7a;--btn:#4a5563;--btn2:#687587;
+      --accent:#8ea4b6;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(180deg,#1b1e23,#262b33);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+    .app{max-width:760px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;padding:12px;gap:10px}
+    .card{background:rgba(53,59,69,.88);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:12px}
+    .title{font-size:20px;font-weight:700;letter-spacing:.5px}
+    .sub{font-size:12px;color:var(--muted)}
+    .status-wrap{display:grid;grid-template-columns:1fr;gap:10px}
+    .fighter h3{margin:0 0 6px;font-size:15px;display:flex;justify-content:space-between}
+    .bar{height:14px;background:#20242a;border-radius:999px;overflow:hidden;border:1px solid rgba(255,255,255,.08);margin-bottom:6px}
+    .fill{height:100%;transition:width .35s ease}
+    .hp{background:linear-gradient(90deg,#6d8f7c,var(--hp))}
+    .mood{background:linear-gradient(90deg,#7c6580,var(--mood))}
+    .warn{animation:pulse .8s infinite alternate;box-shadow:0 0 10px rgba(214,122,122,.55)}
+    @keyframes pulse{from{filter:brightness(1)}to{filter:brightness(1.35)}}
+    .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin:2px 0 8px}
+    #log{height:38vh;overflow:auto;line-height:1.55;font-size:14px}
+    .log-line{padding:8px 10px;border-left:3px solid var(--accent);background:rgba(0,0,0,.14);border-radius:8px;margin-bottom:8px}
+    .turn{font-size:12px;color:#cfd8e3;margin-bottom:4px}
+    .skills{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .skill-btn{background:linear-gradient(180deg,var(--btn2),var(--btn));color:#f2efe9;border:none;border-radius:12px;padding:10px;text-align:left;min-height:82px;position:relative}
+    .skill-btn:active{transform:scale(.98)}
+    .skill-btn[disabled]{opacity:.45;filter:grayscale(.35)}
+    .skill-name{font-weight:700;font-size:14px}
+    .skill-desc{font-size:11px;color:#e3ddd2;margin-top:4px}
+    .skill-cost{font-size:11px;color:#d1cbc0;margin-top:6px}
+    .badge{position:absolute;right:8px;top:8px;font-size:11px;background:#2f3540;padding:2px 6px;border-radius:999px;border:1px solid rgba(255,255,255,.12)}
+    .overlay{position:fixed;inset:0;background:rgba(8,10,13,.8);display:none;align-items:center;justify-content:center;padding:16px}
+    .result{max-width:520px;width:100%;background:var(--panel);border-radius:16px;padding:18px;border:1px solid rgba(255,255,255,.1)}
+    .result h2{margin:0 0 8px}
+    .result p{margin:.4em 0;color:#ddd6ca}
+    .restart{margin-top:12px;width:100%;padding:12px;border:none;border-radius:10px;background:#70839a;color:#fff;font-size:16px}
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="card">
+    <div class="title">暧昧回合对战</div>
+    <div class="sub">先失去体力或情绪值失控（达到100）的一方判负</div>
+  </div>
+
+  <div class="card status-wrap" id="status"></div>
+
+  <div class="card">
+    <div id="log"></div>
+  </div>
+
+  <div class="card">
+    <div class="sub" style="margin-bottom:8px">你的技能（2x3）</div>
+    <div class="skills" id="skills"></div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="result" id="result"></div>
+</div>
+
+<script>
+const endings={
+  win:["你稳住呼吸、掌控节奏，最终让对手先乱了阵脚。你笑着伸手：这局你拿下了。","你顶住了最后一波压力，把气氛反转成自己的主场。夜色里，你赢得干脆又漂亮。"],
+  lose:["你在连续攻防后先一步失去节奏，只能无奈认输。她靠近轻声说：下一局再来。","你几次险些翻盘，但还是在临门一脚前崩了状态。她眨眼示意：这场我收下了。"],
+  draw:["你们几乎同时力竭，谁也不肯先让步。最终裁定：平局，换个节奏再战。"]
+};
+
+const makeSkills=(owner)=>[
+  {id:'tease',name:'耳语挑衅',desc:'轻耗体力，稳定压制',cost:10,dmg:16,selfMood:0,cd:0,type:'atk',texts:[`${owner}贴近一步，故意放慢语速，把一句挑衅说得暧昧又精准。空气像被拨动，情绪值悄悄抬升。`,`一句轻轻的“你紧张了？”像羽毛掠过神经。${owner}的眼神不躲不闪，稳稳压住节奏。`]},
+  {id:'wrist',name:'指尖试探',desc:'中等消耗，中等冲击',cost:14,dmg:22,selfMood:4,cd:1,type:'atk',texts:[`${owner}用指尖在你掌心划过一圈，动作克制却足够危险。你忍住表情，心跳却乱了半拍。`,`她不疾不徐地逼近，触碰短促却精准。你刚想反制，情绪已经被推高。`]},
+  {id:'lock',name:'节奏封锁',desc:'高压动作，附带反噬',cost:18,dmg:28,selfMood:8,cd:2,type:'atk',texts:[`${owner}忽然加快节拍，把你逼到只能被动招架。你咬牙稳住，但防线明显松动。`,`她抓住你的空档连续施压，像一段紧凑鼓点。你想夺回主动，却被压回原位。`]},
+  {id:'stare',name:'目光压制',desc:'低耗干扰，短冷却',cost:8,dmg:12,selfMood:2,cd:1,type:'atk',texts:[`${owner}只是抬眼看着你，什么都没说。那种笃定反而更让人发烫。`,`她的目光像在读你的下一步，逼得你提前暴露了情绪。`]},
+  {id:'ult',name:'失控临界',desc:'大招：高耗高伤，4回合冷却',cost:30,dmg:42,selfMood:10,cd:4,type:'ult',texts:[`${owner}突然贴近到几乎无路可退，节奏陡然拉满。你被这一波强攻打得呼吸发乱。`,`她把所有铺垫在这一刻引爆，攻势又快又狠。你勉强站稳，却听见心跳失序。`]},
+  {id:'recover',name:'深呼吸回稳',desc:'恢复体力并降情绪',cost:0,heal:24,calm:22,cd:3,type:'rec',texts:[`${owner}后撤半步，闭眼调整呼吸，把失控边缘一点点拉回。再睁眼时，她的节奏又稳了。`,`她掌心按住胸口，缓缓吐气。躁动被压下去，体力也回了一截。`]}
+];
+
+const state={turn:1,over:false,
+  player:{name:'你',hp:100,mood:0,cooldowns:{},skills:makeSkills('你')},
+  ai:{name:'我',hp:100,mood:0,cooldowns:{},skills:makeSkills('我')}
+};
+
+const el={status:document.getElementById('status'),log:document.getElementById('log'),skills:document.getElementById('skills'),overlay:document.getElementById('overlay'),result:document.getElementById('result')};
+
+function clamp(v,min,max){return Math.max(min,Math.min(max,v));}
+function r(arr){return arr[Math.floor(Math.random()*arr.length)];}
+
+function renderStatus(){
+  const f=(ch)=>`<div class="fighter"><h3>${ch.name}<span>HP ${ch.hp} / Mood ${ch.mood}</span></h3>
+    <div class="meta"><span>体力值</span><span>${ch.hp}/100</span></div><div class="bar"><div class="fill hp" style="width:${ch.hp}%"></div></div>
+    <div class="meta"><span>情绪条</span><span>${ch.mood}/100</span></div><div class="bar ${ch.mood>=80?'warn':''}"><div class="fill mood" style="width:${ch.mood}%"></div></div>
+  </div>`;
+  el.status.innerHTML=f(state.player)+f(state.ai);
+}
+
+function canUse(user,skill){
+  const cd=user.cooldowns[skill.id]||0;
+  return cd===0 && user.hp>=skill.cost;
+}
+
+function renderSkills(){
+  el.skills.innerHTML='';
+  state.player.skills.forEach(sk=>{
+    const cd=state.player.cooldowns[sk.id]||0;
+    const ok=canUse(state.player,sk) && !state.over;
+    const b=document.createElement('button');
+    b.className='skill-btn';b.disabled=!ok;
+    b.innerHTML=`<div class="skill-name">${sk.name}</div><div class="skill-desc">${sk.desc}</div><div class="skill-cost">体力消耗：${sk.cost}</div>${cd>0?`<div class="badge">冷却${cd}</div>`:''}${state.player.hp<sk.cost?'<div class="badge">体力不足</div>':''}`;
+    b.onclick=()=>playerAct(sk.id);
+    el.skills.appendChild(b);
+  });
+}
+
+function addLog(actor,text){
+  const div=document.createElement('div');div.className='log-line';
+  div.innerHTML=`<div class="turn">第 ${state.turn} 回合 · ${actor}</div><div>${text}</div>`;
+  el.log.appendChild(div);el.log.scrollTop=el.log.scrollHeight;
+}
+
+function applySkill(user,target,skill){
+  user.hp=clamp(user.hp-skill.cost,0,100);
+  if(skill.type==='atk'||skill.type==='ult'){
+    target.mood=clamp(target.mood+skill.dmg,0,100);
+    user.mood=clamp(user.mood+(skill.selfMood||0),0,100);
+  }
+  if(skill.type==='rec'){
+    user.hp=clamp(user.hp+skill.heal,0,100);
+    user.mood=clamp(user.mood-skill.calm,0,100);
+  }
+  if(skill.cd>0) user.cooldowns[skill.id]=skill.cd;
+  addLog(user.name, r(skill.texts));
+}
+
+function tickCooldowns(ch){Object.keys(ch.cooldowns).forEach(k=>{if(ch.cooldowns[k]>0) ch.cooldowns[k]--;});}
+
+function pickAiSkill(){
+  const ai=state.ai,pl=state.player;
+  const usable=ai.skills.filter(s=>canUse(ai,s));
+  const recover=usable.find(s=>s.type==='rec');
+  const finisher=usable.filter(s=>(s.type==='atk'||s.type==='ult')).sort((a,b)=>b.dmg-a.dmg)[0];
+  const normal=usable.filter(s=>s.type==='atk');
+  if(ai.mood>=72 && recover) return recover;
+  if(pl.mood>=78 && finisher) return finisher;
+  if(normal.length) return r(normal);
+  return recover||usable[0];
+}
+
+function checkEnd(){
+  const pLose=state.player.hp<=0||state.player.mood>=100;
+  const aLose=state.ai.hp<=0||state.ai.mood>=100;
+  if(!pLose&&!aLose) return false;
+  state.over=true;
+  let title,key;
+  if(pLose&&aLose){title='平局';key='draw';}
+  else if(aLose){title='你赢了';key='win';}
+  else{title='你输了';key='lose';}
+  el.result.innerHTML=`<h2>${title}</h2>
+  <p>总回合：${state.turn}</p>
+  <p>你的最终状态：HP ${state.player.hp} / Mood ${state.player.mood}</p>
+  <p>我的最终状态：HP ${state.ai.hp} / Mood ${state.ai.mood}</p>
+  <p>${r(endings[key])}</p>
+  <button class="restart" onclick="location.reload()">再来一局</button>`;
+  el.overlay.style.display='flex';
+  return true;
+}
+
+function playerAct(id){
+  if(state.over) return;
+  const sk=state.player.skills.find(s=>s.id===id);
+  if(!canUse(state.player,sk)) return;
+  applySkill(state.player,state.ai,sk);
+  if(checkEnd()){renderStatus();renderSkills();return;}
+  const aiSkill=pickAiSkill();
+  if(aiSkill) applySkill(state.ai,state.player,aiSkill);
+  tickCooldowns(state.player);tickCooldowns(state.ai);
+  checkEnd();
+  state.turn++;
+  renderStatus();renderSkills();
+}
+
+addLog('系统','对战开始。你与“我”在暧昧拉扯里比拼意志与节奏，先失控者败。');
+renderStatus();renderSkills();
+</script>
+</body>
+</html>
